@@ -143,6 +143,11 @@ export function registerPostTools(server: McpServer) {
       // provided value if the lookup fails (caller may have passed a slug).
       if (newsletter) queryParams.newsletter = await resolveNewsletterSlug(newsletter.id);
       if (email_segment) queryParams.email_segment = email_segment;
+      // Writer role (Contributor staff token): Ghost only lets a Contributor create posts that
+      // list the Contributor as author, so default authors to that user when none are given.
+      if (process.env.GHOST_DEFAULT_AUTHOR_ID && !bodyArgs.authors) {
+        bodyArgs.authors = [{ id: process.env.GHOST_DEFAULT_AUTHOR_ID }];
+      }
       const post = await ghostApiClient.posts.add(bodyArgs, queryParams);
       withContentSha(post);
       return {

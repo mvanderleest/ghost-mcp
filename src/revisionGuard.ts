@@ -9,7 +9,11 @@
 //
 // The fix is a second, content-based token that the caller carries:
 //   - Every post/page this server returns (read, browse, add, edit) gets a `content_sha256`
-//     field: the SHA-256 of the body Ghost returned (lexical, else mobiledoc, else html).
+//     field: a SHA-256 fingerprint of the body (lexical, else mobiledoc, else html) AND every
+//     field an agent can write through posts_edit/pages_edit: title, slug, status, excerpt,
+//     tags, authors, feature image, meta/OG/Twitter fields, code injection, canonical URL,
+//     visibility, publish time, newsletter/email settings (FINGERPRINT_FIELDS below).
+//     A same-second change to any of them changes the fingerprint (review r2 finding 2).
 //   - posts_edit / pages_edit REQUIRE `content_sha256` from the caller's last read, next to
 //     `updated_at`. Right before the write the server re-reads the item and refuses unless
 //     BOTH still match. Nothing is kept in server memory, so it holds across processes and
@@ -19,22 +23,44 @@
 //     Ghost's own `updated_at` check catches a save that lands between our re-read and write.
 import crypto from "crypto";
 
-type Item = { id?: string; updated_at?: string; lexical?: string | null; mobiledoc?: string | null; html?: string | null };
+type Item = Record<string, unknown> & { id?: string; updated_at?: string };
+
+// Scalar fields covered by the fingerprint: every mutable field posts_edit/pages_edit accept
+// (src/tools/posts.ts postMutableFields, src/tools/pages.ts) plus read-only email fields that a
+// staff save can change. Missing fields count as null, so posts and pages share one list.
+const FINGERPRINT_FIELDS = [
+  "title", "slug", "status", "visibility", "featured", "published_at", "custom_excerpt",
+  "feature_image", "feature_image_alt", "feature_image_caption", "custom_template",
+  "meta_title", "meta_description", "og_image", "og_title", "og_description",
+  "twitter_image", "twitter_title", "twitter_description",
+  "codeinjection_head", "codeinjection_foot", "canonical_url",
+  "email_only", "email_subject", "email_segment",
+] as const;
+
+const ids = (v: unknown): string[] =>
+  Array.isArray(v) ? v.map((x) => (x && typeof x === "object" ? String((x as { id?: unknown }).id) : String(x))) : [];
 
 const SETTLE_MS = 1100;
 
 export const COLLISION_MESSAGE = "Saving failed! Someone else is editing this post.";
 
 export function contentSha(item: Item): string {
-  const body = item.lexical ?? item.mobiledoc ?? item.html ?? "";
-  return crypto.createHash("sha256").update(body).digest("hex");
+  const canonical = {
+    body: item.lexical ?? item.mobiledoc ?? item.html ?? "",
+    fields: FINGERPRINT_FIELDS.map((f) => [f, item[f] ?? null]),
+    tags: ids(item.tags),
+    authors: ids(item.authors),
+    tiers: ids(item.tiers),
+    newsletter: item.newsletter && typeof item.newsletter === "object" ? (item.newsletter as { id?: unknown }).id ?? null : item.newsletter ?? null,
+  };
+  return crypto.createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
 }
 
 // Adds content_sha256 to one item or to every item of an array (browse results).
 export function withContentSha<T>(result: T): T {
   const items = Array.isArray(result) ? result : [result];
   for (const item of items as Item[]) {
-    if (item && typeof item === "object" && item.id) (item as Record<string, unknown>).content_sha256 = contentSha(item);
+    if (item && typeof item === "object" && item.id) item.content_sha256 = contentSha(item);
   }
   return result;
 }
@@ -58,7 +84,7 @@ export async function guardEdit(
     }
     if (contentSha(current) !== clientSha) {
       throw new Error(
-        `${COLLISION_MESSAGE} (the content changed since your read, although updated_at is still ${clientUpdatedAt}; re-read and reapply)`
+        `${COLLISION_MESSAGE} (the post changed since your read (body or metadata), although updated_at is still ${clientUpdatedAt}; re-read and reapply)`
       );
     }
     return current;

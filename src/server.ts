@@ -36,6 +36,20 @@ server.resource("post", new ResourceTemplate("post://{post_id}", { list: undefin
 server.resource("page", new ResourceTemplate("page://{page_id}", { list: undefined }), handlePageResource);
 server.resource("blog-info", "blog://info", handleBlogInfoResource);
 
+// Writer toolset (bake-off): when GHOST_MCP_TOOLSET=writer, register only the drafting tools.
+// The writer credential is a Contributor staff token, so Ghost already refuses publish, schedule,
+// edits to published or other people's posts, and every config/staff/member write. Ghost does let
+// a Contributor delete its OWN drafts, so delete tools are simply not offered on this toolset.
+const WRITER_TOOLS = new Set([
+    "posts_browse", "posts_read", "posts_add", "posts_edit",
+    "pages_browse", "pages_read", "tags_browse", "images_upload",
+]);
+if (process.env.GHOST_MCP_TOOLSET === "writer") {
+    const register = server.tool.bind(server) as (...args: unknown[]) => unknown;
+    (server as unknown as { tool: (...args: unknown[]) => unknown }).tool = (...args: unknown[]) =>
+        WRITER_TOOLS.has(args[0] as string) ? register(...args) : undefined;
+}
+
 // Register tools
 import { registerPostTools } from "./tools/posts";
 import { registerMemberTools } from "./tools/members";
