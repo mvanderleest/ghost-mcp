@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { ghostApiClient } from "../ghostApi";
+import { guardEdit, remember } from "../revisionGuard";
 
 const browseParams = {
   filter: z.string().optional(),
@@ -75,6 +76,7 @@ export function registerPageTools(server: McpServer) {
     browseParams,
     async (args, _extra) => {
       const pages = await ghostApiClient.pages.browse(args);
+      remember(pages);
       return {
         content: [{ type: "text", text: JSON.stringify(pages, null, 2) }],
       };
@@ -86,6 +88,7 @@ export function registerPageTools(server: McpServer) {
     readParams,
     async (args, _extra) => {
       const page = await ghostApiClient.pages.read(args);
+      remember(page);
       return {
         content: [{ type: "text", text: JSON.stringify(page, null, 2) }],
       };
@@ -98,6 +101,7 @@ export function registerPageTools(server: McpServer) {
     async (args, _extra) => {
       const options = args.html ? { source: "html" } : undefined;
       const page = await ghostApiClient.pages.add(args, options);
+      remember(page);
       return {
         content: [{ type: "text", text: JSON.stringify(page, null, 2) }],
       };
@@ -109,7 +113,10 @@ export function registerPageTools(server: McpServer) {
     editParams,
     async (args, _extra) => {
       const options = args.html ? { source: "html" } : undefined;
+      // Same-second collision guard (see src/revisionGuard.ts).
+      await guardEdit(args.id, args.updated_at, () => ghostApiClient.pages.read({ id: args.id }));
       const page = await ghostApiClient.pages.edit(args, options);
+      remember(page);
       return {
         content: [{ type: "text", text: JSON.stringify(page, null, 2) }],
       };

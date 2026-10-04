@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { ghostApiClient } from "../ghostApi";
+import { guardEdit, remember } from "../revisionGuard";
 
 // Parameter schemas as ZodRawShape (object literals)
 const browseParams = {
@@ -97,6 +98,7 @@ export function registerPostTools(server: McpServer) {
     browseParams,
     async (args, _extra) => {
       const posts = await ghostApiClient.posts.browse(args);
+      remember(posts);
       return {
         content: [
           {
@@ -114,6 +116,7 @@ export function registerPostTools(server: McpServer) {
     readParams,
     async (args, _extra) => {
       const post = await ghostApiClient.posts.read(args);
+      remember(post);
       return {
         content: [
           {
@@ -139,6 +142,7 @@ export function registerPostTools(server: McpServer) {
       if (newsletter) queryParams.newsletter = await resolveNewsletterSlug(newsletter.id);
       if (email_segment) queryParams.email_segment = email_segment;
       const post = await ghostApiClient.posts.add(bodyArgs, queryParams);
+      remember(post);
       return {
         content: [
           {
@@ -161,7 +165,10 @@ export function registerPostTools(server: McpServer) {
       // Ghost's `newsletter` query param resolves by SLUG, not id. See note in posts_add.
       if (newsletter) queryParams.newsletter = await resolveNewsletterSlug(newsletter.id);
       if (email_segment) queryParams.email_segment = email_segment;
+      // Same-second collision guard (see src/revisionGuard.ts).
+      await guardEdit(args.id, args.updated_at, () => ghostApiClient.posts.read({ id: args.id }));
       const post = await ghostApiClient.posts.edit(bodyArgs, queryParams);
+      remember(post);
       return {
         content: [
           {
