@@ -2,7 +2,7 @@
 import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { ghostApiClient } from "../ghostApi";
-import { guardEdit, remember } from "../revisionGuard";
+import { guardEdit, withContentSha } from "../revisionGuard";
 
 const browseParams = {
   filter: z.string().optional(),
@@ -63,6 +63,8 @@ const addParams = {
 const editParams = {
   id: z.string(),
   updated_at: z.string(),
+  // From the caller's last read (posts_read/pages_read add it). Required: see src/revisionGuard.ts.
+  content_sha256: z.string(),
   title: z.string().optional(),
   ...pageMutableFields,
 };
@@ -76,7 +78,7 @@ export function registerPageTools(server: McpServer) {
     browseParams,
     async (args, _extra) => {
       const pages = await ghostApiClient.pages.browse(args);
-      remember(pages);
+      withContentSha(pages);
       return {
         content: [{ type: "text", text: JSON.stringify(pages, null, 2) }],
       };
@@ -88,7 +90,7 @@ export function registerPageTools(server: McpServer) {
     readParams,
     async (args, _extra) => {
       const page = await ghostApiClient.pages.read(args);
-      remember(page);
+      withContentSha(page);
       return {
         content: [{ type: "text", text: JSON.stringify(page, null, 2) }],
       };
@@ -101,7 +103,7 @@ export function registerPageTools(server: McpServer) {
     async (args, _extra) => {
       const options = args.html ? { source: "html" } : undefined;
       const page = await ghostApiClient.pages.add(args, options);
-      remember(page);
+      withContentSha(page);
       return {
         content: [{ type: "text", text: JSON.stringify(page, null, 2) }],
       };
@@ -114,9 +116,10 @@ export function registerPageTools(server: McpServer) {
     async (args, _extra) => {
       const options = args.html ? { source: "html" } : undefined;
       // Same-second collision guard (see src/revisionGuard.ts).
-      await guardEdit(args.id, args.updated_at, () => ghostApiClient.pages.read({ id: args.id }));
-      const page = await ghostApiClient.pages.edit(args, options);
-      remember(page);
+      await guardEdit(args.id, args.updated_at, args.content_sha256, () => ghostApiClient.pages.read({ id: args.id }));
+      const { content_sha256: _sha, ...body } = args;
+      const page = await ghostApiClient.pages.edit(body, options);
+      withContentSha(page);
       return {
         content: [{ type: "text", text: JSON.stringify(page, null, 2) }],
       };
